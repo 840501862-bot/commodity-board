@@ -496,7 +496,12 @@ async function getRule(sym){
   return RULES[sym] || null;
 }
 function stepDecimals(step){
-  const s=String(step), i=s.indexOf(".");
+  const n=parseFloat(step);
+  if(!isFinite(n) || n<=0) return 0;
+  const s=String(n);
+  const em=s.match(/e-(\d+)/);              // 科学计数法（如 1e-8）
+  if(em) return parseInt(em[1],10);
+  const i=s.indexOf(".");
   return i<0?0:s.length-i-1;
 }
 function ceilStep(v, step){
@@ -1006,9 +1011,16 @@ async function placeOrder(acc,sym,dir,plan){
       if(!p) throw new Error("未查到该持仓，已取消加仓");
       const roi=calcRoi(p,acc);
       if(!roiAddable(p,acc)) throw new Error("ROI "+(isFinite(roi)?roi.toFixed(2)+"%":"未知")+"，未跌破 -100%，不能加仓");
+      const rule=await getRule(sym);
       qty=Math.abs(parseFloat(p.positionAmt));
-      dec=stepDecimals(0.00000001);
+      if(rule && rule.step>0) qty=ceilStep(qty, rule.step);   // 按最小步长向上取整
+      dec=rule?stepDecimals(rule.step):8;
       if(!(qty>0)) throw new Error("当前仓位数量为 0，已取消加仓");
+      if(rule && rule.minQty>0 && qty<rule.minQty) throw new Error("加仓数量 "+qty+" 低于最小下单量 "+rule.minQty+"，已取消");
+      if(rule && rule.minNotional>0){
+        const mark=parseFloat(p.markPrice||p.entryPrice||0);
+        if(mark>0 && qty*mark<rule.minNotional) qty=ceilStep(rule.minNotional*1.005/mark, rule.step);
+      }
     }
     const j=await sendMarket(acc,sym,dir,qty,dec);
     if(!j || !j.orderId) throw new Error((j&&j.msg)||"下单未返回订单号");
