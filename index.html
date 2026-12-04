@@ -138,7 +138,7 @@
   <h1>美股仓位监控<span class="brand2"> · 币安 TradFi 永续</span> <span class="sub">监视 <b id="pairCnt">--</b> 个美股/ETF 交易对 · 密钥仅保存在本浏览器</span></h1>
   <button class="btn" id="viewBtn">显示全部</button>
   <button class="btn primary" id="btnRefresh">刷新</button>
-  <button class="btn" id="btnSet">设置 API 密钥</button>
+  <button class="btn" id="btnSet">设置账户</button>
 </header>
 
 <div class="autobar">
@@ -151,7 +151,7 @@
 <div id="opLog"></div>
 
 <main>
-  <div id="tblWrap"><div class="empty">尚未添加账户。点击右上角「设置 API 密钥」填入 API Key 后查看持仓。</div></div>
+  <div id="tblWrap"><div class="empty">尚未添加账户。点击右上角「设置账户」填入 API Key 后查看持仓。</div></div>
 </main>
 
 <footer>
@@ -174,7 +174,7 @@
 <!-- 设置弹窗 -->
 <div class="mask" id="setMask">
   <div class="modal">
-    <h3>设置 · 账户密钥</h3>
+    <h3>设置账户</h3>
     <div class="body">
       <p class="tip">每个账户一行：账户名 + API Key + Secret。只需只读持仓权限，密钥仅保存在本浏览器 localStorage，页面直连币安，无服务器中转。</p>
       <div id="setRows"></div>
@@ -888,7 +888,7 @@ function updateSummary(vis){
 }
 function renderEmpty(){
   skel.sig=""; skel.views=null; skel.tags=null; skel.table=null; skel.empty=null;
-  $("tblWrap").innerHTML='<div class="empty">尚未添加账户。点击右上角「设置 API 密钥」填入 API Key 后查看持仓。</div>';
+  $("tblWrap").innerHTML='<div class="empty">尚未添加账户。点击右上角「设置账户」填入 API Key 后查看持仓。</div>';
   $("summary").textContent="";
 }
 function render(){
@@ -1274,7 +1274,7 @@ function stopAuto(){
   setAutoStat("已停止，点击「开始」继续");
 }
 function askStartAuto(){
-  if(!state.accs.length){ toast("请先在「设置 API 密钥」里添加账户","warn"); openSet(); return; }
+  if(!state.accs.length){ toast("请先在「设置账户」里添加账户","warn"); openSet(); return; }
   const keep=currentKeep();
   const slot=state.accs.length?firstEmptySlot(keep):null;
   const lines=[
