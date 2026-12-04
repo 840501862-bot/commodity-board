@@ -47,7 +47,8 @@
   .autobar .btn.gold{background:#f0b90b;color:#0b0f16;border-color:#f0b90b;font-weight:700;padding:5px 14px}
   .autobar .btn.gold:hover{background:#fcd34d;color:#0b0f16}
 
-  #opLog{max-height:96px;overflow:auto;padding:5px 16px;background:#0a0f17;border-bottom:1px solid #16202e;font-size:12px;line-height:1.7;color:var(--muted)}
+  #opLog{height:114px;overflow:hidden;padding:6px 16px;box-sizing:border-box;background:#0a0f17;border-bottom:1px solid #16202e;font-size:12px;line-height:1.7;color:var(--muted)}
+  #opLog>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #opLog .t{color:var(--dim);margin-right:8px}
   #opLog .ok{color:var(--green)}
   #opLog .err{color:var(--red)}
@@ -944,7 +945,7 @@ function addLog(type, text){
 }
 function renderLog(){
   const box=$("opLog");
-  const logs=getLogs().slice(0,5);
+  const logs=getLogs().slice(0,5).reverse();   // 最新在最下面
   if(!logs.length){ box.innerHTML='<div class="empty">暂无操作记录</div>'; return; }
   box.innerHTML=logs.map(l=>{
     const d=new Date(l.t);
