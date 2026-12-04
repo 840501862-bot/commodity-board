@@ -18,7 +18,6 @@
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:var(--bg);color:var(--txt);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;font-size:13px;height:100vh;display:flex;flex-direction:column;overflow:hidden}
-  .mono{font-variant-numeric:tabular-nums;font-family:Consolas,"Microsoft YaHei UI",monospace}
 
   header{display:flex;align-items:center;gap:10px;padding:14px 18px;background:linear-gradient(180deg,#101724,#0b1018);border-bottom:1px solid var(--line);flex-wrap:wrap}
   header h1{font-size:27px;color:#eaf2ff;font-weight:700;letter-spacing:.5px;margin-right:auto;white-space:nowrap;line-height:1.25}
@@ -44,8 +43,6 @@
   .cd b{color:var(--green);font-size:17px;font-variant-numeric:tabular-nums;margin:0 2px}
   .autostat{color:#9cc3ff}
   .slot{color:#f0b90b}
-  .autobar .btn.gold{background:#f0b90b;color:#0b0f16;border-color:#f0b90b;font-weight:700;padding:5px 14px}
-  .autobar .btn.gold:hover{background:#fcd34d;color:#0b0f16}
 
   #opLog{height:114px;overflow:hidden;padding:6px 16px;box-sizing:border-box;background:#0a0f17;border-bottom:1px solid #16202e;font-size:12px;line-height:1.7;color:var(--muted)}
   #opLog>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -305,11 +302,10 @@ const state = {
   byId: {},
   view: "filter",
   fetching: false,
-  dur: 0,
-  cacheAt: 0
+  dur: 0
 };
 const auto = {
-  running:false, busy:false, nextAt:0, latency:0,
+  running:false, busy:false, nextAt:0,
   failed:new Set(), timer:null, rulesWarned:false
 };
 const dualCache = {};           // 账户 id → 是否双向持仓
@@ -327,7 +323,6 @@ function hhmmss(d){ return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes())
 function setText(el,t){ if(el && el.__t!==t){ el.textContent=t; el.__t=t; } }
 function setCls(el,c){ if(el && el.__c!==c){ el.className=c; el.__c=c; } }
 function setMsg(el,t){ if(el && el.__m!==t){ el.textContent=t; el.__m=t; } }
-function trimNum(v){ return String(Number(v)).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, ""); }
 function toast(msg,type){
   const box=$("toasts");
   const d=document.createElement("div");
@@ -697,13 +692,10 @@ function saveCache(){
 }
 function paintCache(){
   let d=null;
-  [CACHE_KEY, "cm_cache_v2"].some(k=>{
-    try{
-      const v=JSON.parse(localStorage.getItem(k)||"null");
-      if(v && Array.isArray(v.r) && v.r.length){ d=v; return true; }
-    }catch(e){}
-    return false;
-  });
+  try{
+    const v=JSON.parse(localStorage.getItem(CACHE_KEY)||"null");
+    if(v && Array.isArray(v.r) && v.r.length) d=v;
+  }catch(e){}
   if(!d) return false;
   const results=d.r.map(x=>{
     const acc=state.accs.find(a=>a.id===x.id);
@@ -711,7 +703,6 @@ function paintCache(){
   }).filter(Boolean);
   if(!results.length) return false;
   setResults(results);
-  state.cacheAt=d.t;
   render();
   setStatus("已显示 "+hhmmss(new Date(d.t))+" 的缓存，正在刷新…");
   return true;
@@ -720,96 +711,85 @@ function paintCache(){
 /* ===================== 表格渲染（结构只建一次，数据原地更新） ===================== */
 let skel={sig:"", views:null, tags:null};
 
-function visiblePairs(){
+function pairStatsAll(){
+  const m=new Map();
+  PAIRS.forEach(([sym])=>{ m.set(sym, pairStats(sym)); });
+  return m;
+}
+function visiblePairs(stats){
   const out=[];
   PAIRS.forEach(([sym])=>{
     if(state.view==="all"){ out.push(sym); return; }
-    const st=pairStats(sym);
-    if(st.posCnt===0 || st.overCnt===0) out.push(sym);
+    const st=stats.get(sym);
+    if(!st || st.posCnt===0 || st.overCnt===0) out.push(sym);
   });
   return out;
 }
 function accSignature(){
   return state.accs.map(a=>a.id+":"+a.name+":"+(a.is5x?1:0)).join(",");
 }
-function mkCells(row, accs, sym){
-  const cells=[];
-  accs.forEach(a=>{
-    const pos=document.createElement("td"); pos.className="pos dash";
-    const dirSpan=document.createElement("span"); dirSpan.className="dir";
-    const valSpan=document.createElement("span"); valSpan.className="val"; valSpan.textContent="—";
-    pos.appendChild(dirSpan); pos.appendChild(valSpan);
-
-    const roi=document.createElement("td"); roi.className="roi dash"; roi.textContent="—";
-
-    const op=document.createElement("td"); op.className="op";
-    const sno=document.createElement("span"); sno.className="sno"; sno.textContent="#";
-    const btn=document.createElement("button"); btn.className="btn sm op-btn"; btn.textContent="开仓";
-    btn.dataset.acc=String(a.id); btn.dataset.sym=sym; btn.dataset.dir="多单";
-    btn.addEventListener("click", ()=>onOpen(btn));
-    const errTag=document.createElement("span"); errTag.className="errTag"; errTag.textContent="数据失败"; errTag.style.display="none";
-    op.appendChild(sno); op.appendChild(btn); op.appendChild(errTag);
-
-    row.appendChild(pos); row.appendChild(roi); row.appendChild(op);
-    cells.push({pos,dirSpan,valSpan,roi,btn,sno,errTag});
-  });
-  return cells;
-}
+/* 整表一次性 innerHTML 构建：比逐节点 createElement 快数倍，点击走事件委托 */
 function buildTable(accs){
   const wrap=$("tblWrap");
   const sl=wrap.scrollLeft, st=wrap.scrollTop;
-  const table=document.createElement("table");
-  const thead=document.createElement("thead");
-
-  const h1=document.createElement("tr");
-  const th0=document.createElement("th"); th0.className="sym"; th0.rowSpan=2; th0.textContent="交易对";
-  h1.appendChild(th0);
-  const tags={};
+  const n=accs.length, colW="calc((100% - 150px)/"+n+")";
+  const h=['<thead><tr><th class="sym" rowspan="2">交易对</th>'];
   accs.forEach(a=>{
-    const th=document.createElement("th"); th.className="acct-head"; th.colSpan=3;
-    th.style.width="calc((100% - 150px)/"+accs.length+")";
-    const nm=document.createElement("span"); nm.textContent=a.name; th.appendChild(nm);
-    if(a.is5x){ const t=document.createElement("span"); t.className="mini5"; t.textContent="5x"; th.appendChild(t); }
-    const tag=document.createElement("span"); tag.className="tag na"; tag.textContent="未获取"; th.appendChild(tag);
-    tags[a.id]=tag;
-    h1.appendChild(th);
+    h.push('<th class="acct-head" colspan="3" style="width:'+colW+'"><span>'+esc(a.name)+'</span>'
+      +(a.is5x?'<span class="mini5">5x</span>':'')+'<span class="tag na">未获取</span></th>');
   });
-  const h2=document.createElement("tr");
-  accs.forEach(()=>{
-    ["持仓(USDT)","ROI","操作"].forEach(t=>{
-      const th=document.createElement("th"); th.className="sub"; th.textContent=t; h2.appendChild(th);
-    });
-  });
-  thead.appendChild(h1); thead.appendChild(h2);
-  table.appendChild(thead);
-
-  const tbody=document.createElement("tbody");
-  const views={};
+  h.push('</tr><tr>');
+  accs.forEach(()=>{ h.push('<th class="sub">持仓(USDT)</th><th class="sub">ROI</th><th class="sub">操作</th>'); });
+  h.push('</tr></thead><tbody>');
   PAIRS.forEach(([sym],pi)=>{
-    let gap=null;
-    if(pi>0){
-      gap=document.createElement("tr"); gap.className="gap";
-      const gd=document.createElement("td"); gd.colSpan=1+accs.length*3; gap.appendChild(gd);
-      tbody.appendChild(gap);
+    if(pi>0) h.push('<tr class="gap"><td colspan="'+(1+n*3)+'"></td></tr>');
+    const alt=pi%2===1?' class="alt"':'';
+    let cells="";
+    for(let ai=0; ai<n; ai++){
+      cells+='<td class="pos dash"><span class="dir"></span><span class="val">—</span></td>'
+        +'<td class="roi dash">—</td>'
+        +'<td class="op"><span class="sno">#</span><button class="btn sm op-btn" data-acc="'+accs[ai].id+'" data-sym="'+sym+'" data-dir="多单">开仓</button>'
+        +'<span class="errTag" style="display:none">数据失败</span></td>';
     }
-    const alt=pi%2===1;
-    const rowA=document.createElement("tr"); const rowB=document.createElement("tr");
-    if(alt){ rowA.className="alt"; rowB.className="alt"; }
-    const symTd=document.createElement("td"); symTd.className="sym"; symTd.rowSpan=2;
-    symTd.textContent=sym; symTd.title=sym+" "+PAIR_NAMES[sym];
-    rowA.appendChild(symTd);
-    const cellsA=mkCells(rowA, accs, sym);
-    const cellsB=mkCells(rowB, accs, sym);
-    tbody.appendChild(rowA); tbody.appendChild(rowB);
-    views[sym]={cellsA,cellsB,rowA,rowB,gap};
+    const symTd='<td class="sym" rowspan="2" title="'+sym+' '+esc(PAIR_NAMES[sym]||"")+'">'+sym+'</td>';
+    h.push('<tr data-sym="'+sym+'" data-r="a"'+alt+'>'+symTd+cells+'</tr>');
+    h.push('<tr data-sym="'+sym+'" data-r="b"'+alt+'>'+cells+'</tr>');
   });
-  table.appendChild(tbody);
+  h.push('</tbody>');
+
+  const table=document.createElement("table");
+  table.innerHTML=h.join("");
+  // 全表只挂一个点击监听
+  table.addEventListener("click", e=>{
+    const b=e.target && e.target.closest ? e.target.closest(".op-btn") : null;
+    if(b) onOpen(b);
+  });
   wrap.innerHTML="";
   wrap.appendChild(table);
   const empty=document.createElement("div");
   empty.className="empty"; empty.id="tblEmpty"; empty.style.display="none";
   wrap.appendChild(empty);
   wrap.scrollLeft=sl; wrap.scrollTop=st;
+
+  // 回填单元格引用，后续刷新只改文字/样式，不动结构
+  const views={}, tags={};
+  let lastGap=null;
+  for(const row of table.tBodies[0].rows){
+    if(row.classList.contains("gap")){ lastGap=row; continue; }
+    const sym=row.dataset.sym;
+    let v=views[sym];
+    if(!v){ v={gap:lastGap,rowA:null,rowB:null,cellsA:[],cellsB:[]}; views[sym]=v; lastGap=null; }
+    const isA=row.dataset.r==="a";
+    if(isA) v.rowA=row; else v.rowB=row;
+    const off=isA?1:0, ref=isA?v.cellsA:v.cellsB;
+    for(let ai=0; ai<n; ai++){
+      const pos=row.cells[off+ai*3], roi=row.cells[off+ai*3+1], op=row.cells[off+ai*3+2];
+      ref.push({pos, dirSpan:pos.children[0], valSpan:pos.children[1], roi,
+                sno:op.children[0], btn:op.children[1], errTag:op.children[2]});
+    }
+  }
+  const heads=table.tHead.rows[0].cells;
+  accs.forEach((a,i)=>{ tags[a.id]=heads[i+1].querySelector(".tag"); });
   skel.sig=accSignature(); skel.views=views; skel.tags=tags; skel.table=table; skel.empty=empty;
 }
 function updateRow(cells, sym, dir){
@@ -895,7 +875,8 @@ function render(){
   const accs=state.accs;
   if(!accs.length){ renderEmpty(); return; }
   if(!skel.views || skel.sig!==accSignature()) buildTable(accs);
-  const vis=visiblePairs();
+  const stats=pairStatsAll();
+  const vis=visiblePairs(stats);
   const visSet=new Set(vis);
   let any=false, hasPrev=false;
   PAIRS.forEach(([sym])=>{
@@ -906,7 +887,7 @@ function render(){
     v.rowB.style.display=show?"":"none";
     if(v.gap) v.gap.style.display=(show && hasPrev)?"":"none";
     if(show){
-      const st=pairStats(sym);
+      const st=stats.get(sym);
       const d1=st.sumLong>=st.sumShort?"多单":"空单";
       const d2=d1==="多单"?"空单":"多单";
       updateRow(v.cellsA, sym, d1);
